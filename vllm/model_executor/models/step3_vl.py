@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import math
 from collections.abc import Hashable, Iterable, Mapping, Sequence
+from functools import lru_cache
 from math import sqrt
 from typing import Annotated, Any, Literal, TypeAlias
 
@@ -37,6 +38,7 @@ from vllm.multimodal.processing import (
     PromptUpdateDetails,
 )
 from vllm.sequence import IntermediateTensors
+from vllm.tokenizers import TokenizerLike
 from vllm.transformers_utils.configs.step3_vl import Step3VisionEncoderConfig
 from vllm.transformers_utils.processors.step3_vl import (
     MAX_IMAGE_SIZE,
@@ -98,6 +100,8 @@ Step3VLImageInputs: TypeAlias = Step3VLImagePixelInputs | Step3VLImageEmbeddingI
 
 
 class Step3VLProcessingInfo(BaseProcessingInfo):
+    _default_hf_processor: Step3VLProcessor | None = None
+
     def get_image_processor(self, **kwargs):
         config = self.get_hf_config()
 
@@ -109,10 +113,19 @@ class Step3VLProcessingInfo(BaseProcessingInfo):
         return Step3VLImageProcessor(**kwargs)
 
     def get_hf_processor(self, **kwargs: object) -> Step3VLProcessor:
-        return Step3VLProcessor(
-            tokenizer=self.get_tokenizer(),
+        tokenizer = self.get_tokenizer()
+        cached = self._default_hf_processor
+        if not kwargs and cached is not None and cached.tokenizer is tokenizer:
+            return cached
+
+        processor = Step3VLProcessor(
+            tokenizer=tokenizer,
             image_processor=self.get_image_processor(**kwargs),
+            image_token_id=self.get_hf_config().image_token_id,
         )
+        if not kwargs:
+            self._default_hf_processor = processor
+        return processor
 
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
         return {"image": None}
@@ -159,6 +172,17 @@ class Step3VLDummyInputsBuilder(BaseDummyInputsBuilder[Step3VLProcessingInfo]):
         }
 
 
+@lru_cache
+def _legacy_image_target(
+    tokenizer: TokenizerLike, placeholder: str, image_token_id: int
+) -> tuple[int, ...]:
+    ids = tokenizer.encode(placeholder, add_special_tokens=False)
+    # A lossy encoding (e.g. <unk>) could match unrelated prompt text.
+    if ids and ids != [image_token_id] and tokenizer.decode(ids) == placeholder:
+        return tuple(ids)
+    return ()
+
+
 class Step3VLMultiModalProcessor(BaseMultiModalProcessor[Step3VLProcessingInfo]):
     def _get_prompt_updates(
         self,
@@ -185,9 +209,15 @@ class Step3VLMultiModalProcessor(BaseMultiModalProcessor[Step3VLProcessingInfo])
                 embed_token_id=image_placeholder_token_id,
             )
 
-        targets: list[str | list[int]] = [[image_placeholder_token_id]]
+        targets = [[image_placeholder_token_id]]
         if hf_processor.image_token != hf_processor.image_placeholder:
-            targets.append(hf_processor.image_placeholder)
+            legacy_ids = _legacy_image_target(
+                hf_processor.tokenizer,
+                hf_processor.image_placeholder,
+                image_placeholder_token_id,
+            )
+            if legacy_ids:
+                targets.append(list(legacy_ids))
 
         return [
             PromptReplacement(

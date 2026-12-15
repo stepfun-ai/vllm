@@ -338,6 +338,7 @@ class Step3VLProcessor(ProcessorMixin):
         self,
         image_processor: Step3VLImageProcessor,
         tokenizer: TokenizerLike,
+        image_token_id: int | None = None,
     ) -> None:
         self.image_processor = image_processor
         self.tokenizer = tokenizer
@@ -356,12 +357,15 @@ class Step3VLProcessor(ProcessorMixin):
             patch_newline_token
         )
 
-        self.image_token = image_token = f"<im_patch{suffix}>"
-        self.image_feature_tokens = image_token * image_processor.num_image_feature_size
-        self.patch_feature_tokens = image_token * image_processor.num_patch_feature_size
-
-        self.image_token_id = image_token_id = tokenizer.convert_tokens_to_ids(
-            image_token
+        if image_token_id is None:
+            image_token_id = tokenizer.convert_tokens_to_ids(f"<im_patch{suffix}>")
+        self.image_token_id = image_token_id
+        (self.image_token,) = tokenizer.convert_ids_to_tokens([image_token_id])
+        self.image_feature_tokens = (
+            self.image_token * image_processor.num_image_feature_size
+        )
+        self.patch_feature_tokens = (
+            self.image_token * image_processor.num_patch_feature_size
         )
         self.image_feature_token_ids = [
             image_token_id
@@ -492,11 +496,6 @@ class Step3VLProcessor(ProcessorMixin):
             if not isinstance(text, list):
                 text = [text]
 
-            if self.image_placeholder != self.image_token:
-                text = [
-                    t.replace(self.image_placeholder, self.image_token) for t in text
-                ]
-
             if image_inputs:
                 image_token = self.image_token
                 image_repl_str_lst = []
@@ -510,7 +509,11 @@ class Step3VLProcessor(ProcessorMixin):
                     start += n_patches
 
                 text = [
-                    self.replace_placeholder(t, image_token, image_repl_str_lst)
+                    self.replace_placeholder(
+                        t,
+                        image_token if image_token in t else self.image_placeholder,
+                        image_repl_str_lst,
+                    )
                     for t in text
                 ]
 
