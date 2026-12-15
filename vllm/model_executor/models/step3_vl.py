@@ -137,7 +137,9 @@ class Step3VLProcessingInfo(BaseProcessingInfo):
 class Step3VLDummyInputsBuilder(BaseDummyInputsBuilder[Step3VLProcessingInfo]):
     def get_dummy_text(self, mm_counts: Mapping[str, int]) -> str:
         num_images = mm_counts.get("image", 0)
-        return "<im_patch>" * num_images
+        if not num_images:
+            return ""
+        return self.info.get_hf_processor().image_token * num_images
 
     def get_dummy_mm_data(
         self,
@@ -183,12 +185,17 @@ class Step3VLMultiModalProcessor(BaseMultiModalProcessor[Step3VLProcessingInfo])
                 embed_token_id=image_placeholder_token_id,
             )
 
+        targets: list[str | list[int]] = [[image_placeholder_token_id]]
+        if hf_processor.image_token != hf_processor.image_placeholder:
+            targets.append(hf_processor.image_placeholder)
+
         return [
             PromptReplacement(
                 modality="image",
-                target=[image_placeholder_token_id],
+                target=target,
                 replacement=get_replacement_step1o,
             )
+            for target in targets
         ]
 
     def _get_mm_fields_config(
@@ -500,7 +507,7 @@ class Step3VLForConditionalGeneration(
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
         if modality.startswith("image"):
-            return "<im_patch>"
+            return Step3VLProcessor.image_placeholder
 
         raise ValueError("Only image modality is supported")
 

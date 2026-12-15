@@ -17,6 +17,7 @@ from transformers import (
 from transformers.image_transforms import to_pil_image
 
 from vllm.tokenizers import TokenizerLike
+from vllm.tokenizers.step_special_tokens import get_step_token_suffix
 
 MAX_IMAGE_SIZE: int = 3024
 
@@ -331,6 +332,7 @@ class Step3VLImageProcessor(ImageProcessingMixin):
 
 class Step3VLProcessor(ProcessorMixin):
     attributes = ["image_processor", "tokenizer"]
+    image_placeholder = "<im_patch>"
 
     def __init__(
         self,
@@ -340,11 +342,12 @@ class Step3VLProcessor(ProcessorMixin):
         self.image_processor = image_processor
         self.tokenizer = tokenizer
 
-        self.image_start_token = image_start_token = "<im_start>"
-        self.image_end_token = image_end_token = "<im_end>"
-        self.patch_start_token = patch_start_token = "<patch_start>"
-        self.patch_end_token = patch_end_token = "<patch_end>"
-        self.patch_newline_token = patch_newline_token = "<patch_newline>"
+        suffix = get_step_token_suffix(tokenizer)
+        self.image_start_token = image_start_token = f"<im_start{suffix}>"
+        self.image_end_token = image_end_token = f"<im_end{suffix}>"
+        self.patch_start_token = patch_start_token = f"<patch_start{suffix}>"
+        self.patch_end_token = patch_end_token = f"<patch_end{suffix}>"
+        self.patch_newline_token = patch_newline_token = f"<patch_newline{suffix}>"
         self.image_start_token_id = tokenizer.convert_tokens_to_ids(image_start_token)
         self.image_end_token_id = tokenizer.convert_tokens_to_ids(image_end_token)
         self.patch_start_token_id = tokenizer.convert_tokens_to_ids(patch_start_token)
@@ -353,7 +356,7 @@ class Step3VLProcessor(ProcessorMixin):
             patch_newline_token
         )
 
-        self.image_token = image_token = "<im_patch>"
+        self.image_token = image_token = f"<im_patch{suffix}>"
         self.image_feature_tokens = image_token * image_processor.num_image_feature_size
         self.patch_feature_tokens = image_token * image_processor.num_patch_feature_size
 
@@ -488,6 +491,11 @@ class Step3VLProcessor(ProcessorMixin):
         if text is not None:
             if not isinstance(text, list):
                 text = [text]
+
+            if self.image_placeholder != self.image_token:
+                text = [
+                    t.replace(self.image_placeholder, self.image_token) for t in text
+                ]
 
             if image_inputs:
                 image_token = self.image_token

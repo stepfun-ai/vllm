@@ -2,9 +2,11 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from collections.abc import Sequence
+from functools import cached_property
 
 from vllm.entrypoints.generate.base.protocol import DeltaMessage
 from vllm.reasoning.basic_parsers import BaseThinkingReasoningParser
+from vllm.tokenizers.step_special_tokens import get_step_token_suffix
 
 
 class DeepSeekR1ReasoningParser(BaseThinkingReasoningParser):
@@ -14,15 +16,13 @@ class DeepSeekR1ReasoningParser(BaseThinkingReasoningParser):
     text. This parser extracts the reasoning content from the model output.
     """
 
-    @property
+    @cached_property
     def start_token(self) -> str:
-        """The token that starts reasoning content."""
-        return "<think>"
+        return f"<think{get_step_token_suffix(self.model_tokenizer)}>"
 
-    @property
+    @cached_property
     def end_token(self) -> str:
-        """The token that ends reasoning content."""
-        return "</think>"
+        return f"</think{get_step_token_suffix(self.model_tokenizer)}>"
 
     def extract_reasoning_streaming(
         self,

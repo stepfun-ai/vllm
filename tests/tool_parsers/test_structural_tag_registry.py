@@ -829,8 +829,9 @@ def test_tool_parsers_declare_matching_xgrammar_builtin_model(parser_cls, model)
     "tool_choice",
     ["required", {"type": "function", "function": {"name": "get_weather"}}],
 )
+@pytest.mark.parametrize("suffix", ["", "_abc123"])
 def test_step3p5_forced_tool_choice_round_trips_native_xml(
-    sample_tools: list[ChatCompletionToolsParam], tool_choice
+    sample_tools: list[ChatCompletionToolsParam], tool_choice, suffix: str
 ):
     """Forced Step calls must be constrained to, and parsed from, Step XML."""
 
@@ -844,7 +845,12 @@ def test_step3p5_forced_tool_choice_round_trips_native_xml(
         tools=[tool.model_dump(exclude_none=True) for tool in sample_tools],
         tool_choice=tool_choice,
     )
-    parser = StepParser(MagicMock(), tools=sample_tools)
+    tokenizer = MagicMock()
+    tokenizer.get_vocab.return_value = {
+        f"<{name}{suffix}>": i
+        for i, name in enumerate(("think", "/think", "tool_call", "/tool_call"))
+    }
+    parser = StepParser(tokenizer, tools=sample_tools)
     request = parser.adjust_request(request)
 
     assert request.structured_outputs is not None
@@ -852,11 +858,13 @@ def test_step3p5_forced_tool_choice_round_trips_native_xml(
     grammar = Grammar.from_structural_tag(request.structured_outputs.structural_tag)
     # Rendered exactly as the Step-3.5/3.7 chat templates render tool calls.
     output = (
-        "<tool_call>\n<function=get_weather>\n"
+        f"<tool_call{suffix}>\n<function=get_weather>\n"
         "<parameter=city>\nDallas\n</parameter>\n"
-        "</function>\n</tool_call>"
+        f"</function>\n</tool_call{suffix}>"
     )
     assert _is_grammar_accept_string(grammar, output)
+    if suffix:
+        assert not _is_grammar_accept_string(grammar, output.replace(suffix, ""))
     assert not _is_grammar_accept_string(grammar, "It is sunny in Dallas.")
 
     _, content, tool_calls = parser.parse(output, request, enable_auto_tools=True)

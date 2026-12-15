@@ -107,6 +107,18 @@ class TestPriorTurnReasoning:
         )
 
 
+def test_hash_safe_reasoning_boundaries():
+    vocab = {f"{tag[:-1]}_abc123>": tid for tag, tid in _STEP3P5_VOCAB.items()}
+    parser = Step3p5Parser(make_mock_tokenizer(vocab))
+    assert simulate_reasoning_streaming(
+        parser,
+        ["literal </think>", "</think_abc123>", "answer"],
+        [(_TEXT_ID,), (_THINK_END_ID,), (_TEXT_ID,)],
+    ) == ("literal </think>", "answer")
+    assert parser.is_reasoning_end([_TEXT_ID, _THINK_END_ID])
+    assert not parser.is_reasoning_end([_THINK_END_ID, _IM_START_ID, _TEXT_ID])
+
+
 def test_reasoning_then_tool_call(parser, mock_request):
     text = (
         "Need the weather.\n</think>\n<tool_call>\n<function=get_weather>\n"
